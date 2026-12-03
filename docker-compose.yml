@@ -1,0 +1,64 @@
+# Ruta Segura — infraestructura local
+#   docker compose up -d db redis        -> PostgreSQL 16 + PostGIS y Redis 7 (para desarrollo)
+#   docker compose --profile app up -d   -> además construye y levanta backend (NestJS) y frontend (Nginx)
+services:
+  db:
+    image: postgis/postgis:16-3.4
+    container_name: rutasegura-db
+    environment:
+      POSTGRES_DB: rutasegura
+      POSTGRES_USER: rutasegura
+      POSTGRES_PASSWORD: rutasegura
+    ports:
+      - "5434:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rutasegura -d rutasegura"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    container_name: rutasegura-redis
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  backend:
+    profiles: ["app"]
+    build: ./backend
+    container_name: rutasegura-backend
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://rutasegura:rutasegura@db:5432/rutasegura
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: cambie-este-secreto-en-produccion
+      QR_SECRET: cambie-esta-clave-qr-en-produccion
+      CORS_ORIGIN: http://localhost:8088
+      SEED_AL_INICIAR: "true"
+    ports:
+      - "3000:3000"
+      - "1883:1883"
+      - "9001:9001"
+
+  frontend:
+    profiles: ["app"]
+    build: ./frontend
+    container_name: rutasegura-frontend
+    depends_on:
+      - backend
+    ports:
+      - "${FRONTEND_PORT:-8088}:80"
+
+volumes:
+  pgdata:

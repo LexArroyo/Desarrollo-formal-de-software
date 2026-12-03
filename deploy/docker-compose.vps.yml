@@ -1,0 +1,66 @@
+# Ruta Segura — despliegue en servidor (VPS compartido)
+#
+# Todo queda aislado en su propia red: PostgreSQL, Redis y la API no publican puertos en el host.
+# Sólo Nginx (frontend) expone un puerto (PUERTO_WEB, 8089 por defecto) y redirige /api, /socket.io y /mqtt.
+#
+#   cd /opt/rutasegura
+#   docker compose -p rutasegura -f deploy/docker-compose.vps.yml --env-file deploy/.env up -d --build
+services:
+  db:
+    image: postgis/postgis:16-3.4
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: rutasegura
+      POSTGRES_USER: rutasegura
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rutasegura -d rutasegura"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  backend:
+    build: ../backend
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://rutasegura:${DB_PASSWORD}@db:5432/rutasegura
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: ${JWT_SECRET}
+      QR_SECRET: ${QR_SECRET}
+      QR_KEY_ID: k1
+      CORS_ORIGIN: ${CORS_ORIGIN}
+      SEED_AL_INICIAR: "true"
+      DEV_EXPONER_CODIGOS: "true"
+      WEATHER_PROVIDER: open-meteo
+    volumes:
+      - uploads:/app/uploads
+
+  frontend:
+    build: ../frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "${PUERTO_WEB:-8089}:80"
+    volumes:
+      - ./descargas:/usr/share/nginx/descargas:ro
+
+volumes:
+  pgdata:
+  uploads:
